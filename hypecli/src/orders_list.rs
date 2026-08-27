@@ -7,7 +7,7 @@ use std::io::Write;
 
 use clap::{Args, Subcommand, ValueEnum};
 use hypersdk::{Address, Decimal, hypercore};
-use hypercore::types::OrderUpdate;
+use hypercore::types::{Liquidation, OrderStatus, OrderUpdate};
 use serde::Serialize;
 
 /// Output format for order/fill data.
@@ -38,11 +38,19 @@ struct FillOutput {
     oid: u64,
     time_ms: u64,
     hash: String,
+    /// Unique fill ID and the stable deduplication key across paged queries.
+    tid: u64,
+    cloid: Option<String>,
+    fee_token: String,
+    builder_fee: Option<Decimal>,
+    liquidation: Option<Liquidation>,
 }
 
 /// Serializable basic order data for JSON output.
 #[derive(Serialize)]
 struct OrderOutput {
+    status: OrderStatus,
+    status_timestamp: u64,
     timestamp: u64,
     coin: String,
     side: String,
@@ -199,6 +207,8 @@ impl ListOrdersCmd {
             .map(|u| {
                 let o = &u.order;
                 OrderOutput {
+                    status: u.status,
+                    status_timestamp: u.status_timestamp,
                     timestamp: o.timestamp,
                     coin: o.coin.clone(),
                     side: o.side.to_string(),
@@ -366,9 +376,73 @@ impl FillsCmd {
                 oid: f.oid,
                 time_ms: f.time,
                 hash: f.hash.clone(),
+                tid: f.tid,
+                cloid: f.cloid.as_ref().map(|c| c.to_string()),
+                fee_token: f.fee_token.clone(),
+                builder_fee: f.builder_fee,
+                liquidation: f.liquidation.clone(),
             })
             .collect();
         println!("{}", serde_json::to_string_pretty(&output)?);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_order_output_keeps_status_identity() {
+        let value = serde_json::to_value(OrderOutput {
+            status: OrderStatus::Canceled,
+            status_timestamp: 456,
+            timestamp: 123,
+            coin: "BTC".to_string(),
+            side: "B".to_string(),
+            limit_px: Decimal::ONE,
+            sz: Decimal::ONE,
+            oid: 42,
+            orig_sz: Decimal::ONE,
+            cloid: None,
+            order_type: "Limit".to_string(),
+            tif: Some("Gtc".to_string()),
+            reduce_only: false,
+        })
+        .unwrap();
+
+        assert_eq!(value["status"], "canceled");
+        assert_eq!(value["status_timestamp"], 456);
+    }
+
+    #[test]
+    fn json_fill_output_keeps_deduplication_fields() {
+        let value = serde_json::to_value(FillOutput {
+            coin: "BTC".to_string(),
+            side: "B".to_string(),
+            px: Decimal::ONE,
+            sz: Decimal::ONE,
+            notional: Decimal::ONE,
+            fee: Decimal::ZERO,
+            realized_pnl: Decimal::ZERO,
+            start_position: Decimal::ZERO,
+            direction: "Open Long".to_string(),
+            crossed: true,
+            oid: 42,
+            time_ms: 123,
+            hash: "0x01".to_string(),
+            tid: 99,
+            cloid: None,
+            fee_token: "USDC".to_string(),
+            builder_fee: None,
+            liquidation: None,
+        })
+        .unwrap();
+
+        assert_eq!(value["tid"], 99);
+        assert!(value.get("cloid").is_some());
+        assert_eq!(value["fee_token"], "USDC");
+        assert!(value.get("builder_fee").is_some());
+        assert!(value.get("liquidation").is_some());
     }
 }

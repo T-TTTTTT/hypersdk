@@ -20,7 +20,7 @@ use hypersdk::hypercore::{
 };
 use rust_decimal::Decimal;
 
-use crate::SignerArgs;
+use crate::TradingSignerArgs;
 use crate::utils::{find_signer_sync, resolve_asset};
 
 /// Order management commands.
@@ -86,7 +86,7 @@ impl From<Tif> for TimeInForce {
 pub struct LimitOrderCmd {
     #[deref]
     #[command(flatten)]
-    pub signer: SignerArgs,
+    pub signer: TradingSignerArgs,
 
     /// Asset name. Formats:
     /// - "BTC" for BTC perpetual
@@ -159,7 +159,9 @@ impl LimitOrderCmd {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis() as u64;
 
-        let result = client.place(&signer, batch, nonce, None, None).await;
+        let result = client
+            .place(&signer, batch, nonce, self.signer.vault_address, None)
+            .await;
 
         match result {
             Ok(statuses) => {
@@ -182,7 +184,7 @@ impl LimitOrderCmd {
 pub struct MarketOrderCmd {
     #[deref]
     #[command(flatten)]
-    pub signer: SignerArgs,
+    pub signer: TradingSignerArgs,
 
     /// Asset name. Formats:
     /// - "BTC" for BTC perpetual
@@ -252,7 +254,9 @@ impl MarketOrderCmd {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis() as u64;
 
-        let result = client.place(&signer, batch, nonce, None, None).await;
+        let result = client
+            .place(&signer, batch, nonce, self.signer.vault_address, None)
+            .await;
 
         match result {
             Ok(statuses) => {
@@ -277,7 +281,7 @@ impl MarketOrderCmd {
 pub struct CancelOrderCmd {
     #[deref]
     #[command(flatten)]
-    pub signer: SignerArgs,
+    pub signer: TradingSignerArgs,
 
     /// Asset name. Formats:
     /// - "BTC" for BTC perpetual
@@ -334,7 +338,7 @@ impl CancelOrderCmd {
             };
 
             let result = client
-                .cancel_by_cloid(&signer, batch, nonce, None, None)
+                .cancel_by_cloid(&signer, batch, nonce, self.signer.vault_address, None)
                 .await;
 
             match result {
@@ -366,7 +370,9 @@ impl CancelOrderCmd {
                 fast: false,
             };
 
-            let result = client.cancel(&signer, batch, nonce, None, None).await;
+            let result = client
+                .cancel(&signer, batch, nonce, self.signer.vault_address, None)
+                .await;
 
             match result {
                 Ok(statuses) => {

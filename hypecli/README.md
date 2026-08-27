@@ -130,6 +130,26 @@ hypecli order cancel \
 
 Time-in-force options: `gtc` (default), `alo` (add liquidity only), `ioc` (immediate or cancel).
 
+Order and TWAP commands can route actions to a vault or subaccount with
+`--vault-address`. Hyperliquid uses the same signed `vaultAddress` field for
+both. Without the flag, the action targets the master account associated with
+the signer.
+
+```bash
+hypecli order limit \
+  --keystore my-wallet \
+  --vault-address 0xSubaccountAddress... \
+  --asset BTC \
+  --side buy \
+  --price 50000 \
+  --size 0.1
+```
+
+Credential adapters may supply an ephemeral Foundry-compatible keystore at an
+arbitrary location via `--keystore-path` or `HYPECLI_KEYSTORE_PATH`. The
+password can be supplied through `HYPECLI_PASSWORD` so it does not appear in
+the process arguments.
+
 ### Query Positions
 
 View open perpetual positions for a user address.

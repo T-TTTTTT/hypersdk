@@ -12,7 +12,7 @@ use rust_decimal::{Decimal, RoundingStrategy};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::{Instant, Interval, interval};
 
-use crate::SignerArgs;
+use crate::TradingSignerArgs;
 use crate::orders::Side;
 use crate::utils::{find_signer_sync, resolve_asset_for_subscription, resolve_market};
 
@@ -20,7 +20,7 @@ use crate::utils::{find_signer_sync, resolve_asset_for_subscription, resolve_mar
 pub struct TwapCmd {
     #[deref]
     #[command(flatten)]
-    pub signer: SignerArgs,
+    pub signer: TradingSignerArgs,
 
     /// Asset name (e.g., "BTC", "PURR/USDC", "xyz:BTC")
     #[arg(long)]
@@ -211,6 +211,10 @@ impl TwapCmd {
 
         let client = HttpClient::new(self.chain);
         let signer = find_signer_sync(&self.signer)?;
+        let trading_address = self
+            .signer
+            .vault_address
+            .unwrap_or_else(|| signer.address());
         let market = resolve_market(&client, &self.asset).await?;
         let resolved = resolve_asset_for_subscription(&client, &self.asset).await?;
 
@@ -225,7 +229,7 @@ impl TwapCmd {
         });
         if self.quote {
             ws.subscribe(Subscription::OrderUpdates {
-                user: signer.address(),
+                user: trading_address,
             });
         }
 
@@ -318,7 +322,7 @@ impl TwapCmd {
                     let order = self.make_order(asset, limit_px, sz, TimeInForce::Ioc);
                     let batch = BatchOrder { orders: vec![order], grouping: OrderGrouping::Na, builder: None };
 
-                    match client.place(signer, batch, nonce(), None, None).await {
+                    match client.place(signer, batch, nonce(), self.signer.vault_address, None).await {
                         Ok(statuses) => {
                             for status in &statuses {
                                 println!("  {:?}", status);
@@ -471,7 +475,9 @@ impl TwapCmd {
                 cancels: vec![Cancel { asset, oid }],
                 fast: false,
             };
-            let _ = client.cancel(signer, cancel, nonce(), None, None).await;
+            let _ = client
+                .cancel(signer, cancel, nonce(), self.signer.vault_address, None)
+                .await;
         }
 
         println!();
@@ -512,7 +518,10 @@ impl TwapCmd {
             builder: None,
         };
 
-        match client.place(signer, batch, nonce(), None, None).await {
+        match client
+            .place(signer, batch, nonce(), self.signer.vault_address, None)
+            .await
+        {
             Ok(statuses) => {
                 for status in &statuses {
                     if let OrderResponseStatus::Resting { oid, .. } = status {
@@ -549,7 +558,10 @@ impl TwapCmd {
             always_place: false,
         };
 
-        match client.modify(signer, batch, nonce(), None, None).await {
+        match client
+            .modify(signer, batch, nonce(), self.signer.vault_address, None)
+            .await
+        {
             Ok(statuses) => {
                 for status in &statuses {
                     if let OrderResponseStatus::Resting { oid, .. } = status {
