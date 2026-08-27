@@ -16,6 +16,7 @@ mod utils;
 mod vault;
 
 use account::AccountCmd;
+use alloy::primitives::Address;
 use balances::BalanceCmd;
 use clap::{Args, Parser};
 use hypersdk::hypercore::Chain;
@@ -131,17 +132,38 @@ impl Command {
 pub struct SignerArgs {
     /// Private key for signing (hex format). Agent (API wallet) keys work
     /// for L1 actions such as orders and outcome operations.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["keystore", "keystore_path"])]
     pub private_key: Option<String>,
     /// Foundry keystore.
-    #[arg(long, env = "HYPECLI_KEYSTORE")]
+    #[arg(long, env = "HYPECLI_KEYSTORE", conflicts_with = "keystore_path")]
     pub keystore: Option<String>,
+    /// Path to a Foundry-compatible keystore.
+    ///
+    /// Unlike `--keystore`, this may point outside ~/.foundry/keystores. This
+    /// is useful for ephemeral keystores supplied by credential adapters.
+    #[arg(long, env = "HYPECLI_KEYSTORE_PATH", value_name = "PATH")]
+    pub keystore_path: Option<std::path::PathBuf>,
     /// Keystore password. Otherwise it'll be prompted.
     #[arg(long, env = "HYPECLI_PASSWORD")]
     pub password: Option<String>,
     /// Target chain for the operation.
     #[arg(long, default_value = "mainnet")]
     pub chain: Chain,
+}
+
+/// Authentication and account routing for L1 trading actions.
+///
+/// Hyperliquid uses the same `vaultAddress` payload field for vaults and
+/// subaccounts. Omitting it routes the action to the signer's master account.
+#[derive(Args, derive_more::Deref)]
+pub struct TradingSignerArgs {
+    #[deref]
+    #[command(flatten)]
+    pub signer: SignerArgs,
+
+    /// Vault or subaccount address to trade on behalf of.
+    #[arg(long, value_name = "ADDRESS")]
+    pub vault_address: Option<Address>,
 }
 
 #[tokio::main]
@@ -185,6 +207,7 @@ AUTHENTICATION
 Commands that modify state (orders, transfers, etc.) require authentication via SignerArgs:
   --private-key <HEX>   Direct private key (with or without 0x prefix)
   --keystore <NAME>     Foundry keystore name (located in ~/.foundry/keystores/)
+  --keystore-path <PATH> Foundry keystore at an explicit path
   --password <PASS>     Keystore password (prompted if not provided)
 
 Note: Ledger and Trezor hardware wallets are supported for multi-sig operations but NOT for
@@ -206,6 +229,12 @@ Order commands use human-readable asset names with automatic index resolution:
 
 Use `hypecli perps` or `hypecli spot` to list available markets.
 Use `hypecli dexes` to list available HIP-3 DEXes.
+
+VAULTS AND SUBACCOUNTS
+----------------------
+Order and TWAP commands accept `--vault-address <ADDRESS>`. Hyperliquid uses
+the same payload field for vaults and subaccounts. Omitting it trades the
+master account associated with the signer.
 
 ACCOUNT COMMANDS
 ----------------
@@ -706,4 +735,78 @@ including order IDs (OID) and client order IDs (CLOID) for successful placements
 which can be used for subsequent cancel operations.
 "#
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    const VAULT: &str = "0x0202020202020202020202020202020202020202";
+
+    #[test]
+    fn order_accepts_explicit_keystore_path_and_vault() {
+        let cli = Cli::try_parse_from([
+            "hypecli",
+            "order",
+            "limit",
+            "--keystore-path",
+            "/dev/shm/key",
+            "--vault-address",
+            VAULT,
+            "--asset",
+            "BTC",
+            "--side",
+            "buy",
+            "--price",
+            "50000",
+            "--size",
+            "0.001",
+        ])
+        .unwrap();
+
+        let Some(Command::Order(OrderCmd::Limit(cmd))) = cli.command else {
+            panic!("expected limit order")
+        };
+        assert_eq!(cmd.signer.keystore_path, Some(PathBuf::from("/dev/shm/key")));
+        assert_eq!(cmd.signer.vault_address, Some(VAULT.parse().unwrap()));
+    }
+
+    #[test]
+    fn signer_sources_are_mutually_exclusive() {
+        let result = Cli::try_parse_from([
+            "hypecli",
+            "order",
+            "cancel",
+            "--private-key",
+            "01",
+            "--keystore-path",
+            "/dev/shm/key",
+            "--asset",
+            "BTC",
+            "--oid",
+            "1",
+        ]);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn non_trading_commands_reject_vault_routing() {
+        let result = Cli::try_parse_from([
+            "hypecli",
+            "send",
+            "--keystore-path",
+            "/dev/shm/key",
+            "--vault-address",
+            VAULT,
+            "--token",
+            "USDC",
+            "--amount",
+            "1",
+        ]);
+
+        assert!(result.is_err());
+    }
 }
